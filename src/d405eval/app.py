@@ -24,7 +24,15 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
 
 from .camera import describe, start_pipeline
-from .metrics import footprint_mm_per_px, min_z_mm, points_per_cm2, roi_box, roi_metrics, theoretical_noise_mm
+from .metrics import (
+    footprint_mm_per_px,
+    min_z_mm,
+    mount_label_warnings,
+    points_per_cm2,
+    roi_box,
+    roi_metrics,
+    theoretical_noise_mm,
+)
 from .viz import colorize
 
 APP_NAME = "D405 Mount Lab"
@@ -480,6 +488,10 @@ class MainWindow(QtWidgets.QMainWindow):
         tip = QtWidgets.QLabel("영상에서 <b>툴 끝을 클릭</b> → ROI · 우클릭 = 중앙")
         tip.setObjectName("hint")
         f.addRow(tip)
+        self.label_warn = QtWidgets.QLabel("")
+        self.label_warn.setObjectName("warn")
+        self.label_warn.setVisible(False)
+        f.addRow(self.label_warn)
         v.addWidget(g)
 
         # live metrics
@@ -610,11 +622,13 @@ class MainWindow(QtWidgets.QMainWindow):
         return self.table
 
     def _shortcuts(self):
+        self._shortcut_list = []
         for key, fn in [(Qt.Key_Space, self.take_snapshot), (Qt.Key_R, self._reset_view),
                         (Qt.Key_F, self.filter_chk.toggle)]:
             sc = QtGui.QShortcut(QtGui.QKeySequence(key), self)
             sc.setContext(Qt.ApplicationShortcut)
             sc.activated.connect(fn)
+            self._shortcut_list.append(sc)
 
     # ---------- camera
     def start_camera(self, res: int | None = None):
@@ -687,6 +701,7 @@ class MainWindow(QtWidgets.QMainWindow):
         g.set("fov", f"{p['fov'][0]:.0f} × {p['fov'][1]:.0f} mm")
         g.set("ffill", f"{p['frame_fill']:.0f} %")
         g.set("fps", f"{p['fps']:.1f}")
+        self._show_label_warning(self._label_warnings(p["z"]))
 
         self.hist.append((time.perf_counter() - self.t0, fill, tstd))
         h = np.array(self.hist, dtype=np.float64)
@@ -715,9 +730,45 @@ class MainWindow(QtWidgets.QMainWindow):
     def csv_path(self):
         return os.path.join(self._ensure_session(), "snapshots.csv")
 
+    def _label_warnings(self, roi_z):
+        prev = [(_num(r["mount_mm"]), _num(r["roi_z_mm"])) for r in self.rows]
+        return mount_label_warnings(self.mount_spin.value(), roi_z, prev)
+
+    def _show_label_warning(self, warns):
+        text = "\n".join("⚠ " + w for w in warns)
+        if text != self.label_warn.text():  # avoid relayout every frame
+            self.label_warn.setText(text)
+            self.label_warn.setVisible(bool(warns))
+
+    def _confirm_label(self) -> bool:
+        warns = self._label_warnings(self._last_payload["z"])
+        if not warns:
+            return True
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Warning)
+        box.setWindowTitle("장착 거리 확인")
+        box.setText(f"장착 거리 {self.mount_spin.value()} mm로 저장할까요?")
+        box.setInformativeText("\n\n".join(warns))
+        save = box.addButton("그대로 저장", QtWidgets.QMessageBox.AcceptRole)
+        cancel = box.addButton("취소 (거리 수정)", QtWidgets.QMessageBox.RejectRole)
+        box.setDefaultButton(cancel)  # Space / Enter cancel: a mislabelled row is worse than a retake
+        for sc in self._shortcut_list:  # let Space reach the dialog's buttons
+            sc.setEnabled(False)
+        try:
+            box.exec()
+        finally:
+            for sc in self._shortcut_list:
+                sc.setEnabled(True)
+        return box.clickedButton() is save
+
     def take_snapshot(self):
         if self._last_payload is None:
             self.statusBar().showMessage("아직 프레임이 없습니다.", 3000)
+            return
+        if not self._confirm_label():
+            self.statusBar().showMessage("스냅샷 취소: 장착 거리 값을 확인하세요.", 5000)
+            self.mount_spin.setFocus()
+            self.mount_spin.selectAll()
             return
         self.s.snapshot_req = dict(dir=self._ensure_session(), csv=self.csv_path, idx=len(self.rows) + 1,
                                    mount=float(self.mount_spin.value()))
@@ -808,6 +859,7 @@ QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color
 QLabel#metricName {{ color: {MUTED}; }}
 QLabel#metricValue {{ color: {TEXT}; font-family: Consolas, 'Cascadia Mono', monospace; font-size: 11pt; }}
 QLabel#hint {{ color: {MUTED}; font-size: 9pt; }}
+QLabel#warn {{ color: {WARN}; font-size: 9pt; }}
 QLabel#camLabel {{ color: {TEXT}; }}
 QLabel#badge {{ border-radius: 6px; padding: 6px; font-weight: 700; font-size: 11pt; }}
 QPushButton {{ background: #262a33; border: 1px solid {BORDER}; border-radius: 6px; padding: 6px 8px; }}

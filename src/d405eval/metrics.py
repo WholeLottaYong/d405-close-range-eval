@@ -99,3 +99,33 @@ def points_per_cm2(n_valid: int, box, z_mm: float, intr) -> float:
     x0, y0, x1, y1 = box
     area_cm2 = (x1 - x0) * z_mm / intr.fx * (y1 - y0) * z_mm / intr.fy / 100.0
     return float(n_valid / area_cm2) if area_cm2 > 0 else 0.0
+
+
+#: ROI depth may differ from the mount label by this fraction before we warn (off-axis view, ROI behind the tip)
+LABEL_REL_TOL = 0.25
+#: depth jump between snapshots that share a mount label: max(abs, rel * label) [mm, -]
+LABEL_MOVE_MM, LABEL_MOVE_REL = 20.0, 0.12
+
+
+def mount_label_warnings(mount_mm: float, roi_z_mm: float, previous=()) -> list[str]:
+    """Reasons to doubt the mount-distance label of a snapshot (empty list = looks fine).
+
+    ``previous`` holds ``(mount_mm, roi_z_mm)`` of earlier snapshots in the session. Two checks:
+    the camera was moved but the label was left unchanged (ROI depth jumped while the label stayed),
+    and the ROI depth is far from the label (wrong label, or the ROI is not on the tool tip).
+    """
+    z, mount = float(roi_z_mm), float(mount_mm)
+    if not (np.isfinite(z) and np.isfinite(mount) and mount > 0):
+        return []
+    out = []
+    same = [float(pz) for pm, pz in previous if np.isfinite(float(pz)) and abs(float(pm) - mount) < 0.5]
+    if same:
+        ref = float(np.median(same))
+        if abs(z - ref) > max(LABEL_MOVE_MM, LABEL_MOVE_REL * mount):
+            out.append(f"같은 장착 거리 {mount:.0f} mm로 찍은 이전 스냅샷의 ROI Z는 {ref:.0f} mm, 지금은 {z:.0f} mm "
+                       f"({z - ref:+.0f} mm). 카메라를 옮겼다면 장착 거리 값을 바꾸세요.")
+    rel = (z - mount) / mount
+    if abs(rel) > LABEL_REL_TOL:
+        out.append(f"ROI Z {z:.0f} mm가 장착 거리 {mount:.0f} mm와 {rel * 100:+.0f} % 다릅니다. "
+                   f"장착 거리 값과 ROI가 팁 끝에 있는지 확인하세요.")
+    return out

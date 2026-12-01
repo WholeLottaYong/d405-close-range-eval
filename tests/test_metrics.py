@@ -82,3 +82,17 @@ def test_theory_helpers():
     box = (0, 0, 60, 60)
     expected = 1 / footprint_mm_per_px(150.0, 429.2) ** 2 * 100
     assert points_per_cm2(3600, box, 150.0, INTR) == pytest.approx(expected, rel=1e-6)
+
+
+def test_mount_label_warnings():
+    from d405eval.metrics import mount_label_warnings as w
+
+    assert w(150, 155) == []                      # label matches the ROI depth
+    assert w(150, float("nan")) == []             # no depth → no opinion
+    assert len(w(150, 231)) == 1                  # +54 %: wrong label or ROI off the tip
+    # camera moved 120 → ~190 mm but the label stayed at 150 (first measurement session)
+    prev = [(150, 155.4), (150, 155.6), (150, 166.4), (150, 153.1)]
+    assert len(w(150, 185.0, prev)) == 1          # jump +30 mm, but still within 25 % of the label
+    assert len(w(150, 192.0, prev)) == 2          # jump and +28 % off the label
+    assert w(150, 160.0, prev) == []              # small change at the same position
+    assert w(230, 231.0, prev) == []              # label changed → earlier 150 mm shots are ignored
