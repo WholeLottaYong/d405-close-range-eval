@@ -11,6 +11,7 @@ import argparse
 import collections
 import csv
 import datetime as dt
+import json
 import os
 import sys
 import time
@@ -128,6 +129,10 @@ class CameraWorker(QtCore.QThread):
         self.opened.emit(dict(name=cam["name"], usb=cam["usb"], fw=cam["firmware"], serial=cam["serial"],
                               w=w, h=h, fps=fps, color=has_color, fx=intr.fx, baseline=base,
                               min_z=min_z_mm(intr.fx, base)))
+        # saved next to each session so .ply points can be projected back to pixels later
+        self._cam_meta = dict(width=w, height=h, fx=intr.fx, fy=intr.fy, ppx=intr.ppx, ppy=intr.ppy,
+                              distortion=str(intr.model), coeffs=list(intr.coeffs), baseline_mm=base,
+                              depth_scale_mm=scale, firmware=cam["firmware"], frame="depth (color aligned to depth)")
         align = rs.align(rs.stream.depth) if has_color else None
         spatial, temporal = rs.spatial_filter(), rs.temporal_filter()
         uu, vv = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
@@ -201,6 +206,10 @@ class CameraWorker(QtCore.QThread):
 
     def _save_snapshot(self, req, p, depth, rgb, rx, ry, s):
         os.makedirs(req["dir"], exist_ok=True)
+        meta_path = os.path.join(req["dir"], "camera.json")
+        if not os.path.exists(meta_path):
+            with open(meta_path, "w", encoding="utf-8") as f:
+                json.dump(self._cam_meta, f, indent=2)
         m, (x0, y0, x1, y1) = p["m"], p["box"]
         row = dict(time=dt.datetime.now().strftime("%H:%M:%S"), mount_mm=req["mount"], roi_z_mm=round(p["z"], 1),
                    fill_pct=round(m["fill_pct"], 1), temp_std_mm=round(m["temporal_std_mm"], 3),
@@ -837,10 +846,20 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         from .analyze import plot_results
 
-        out = os.path.join(self.session_dir, "report.png")
-        plot_results([self.csv_path], out)
+        out, note = os.path.join(self.session_dir, "report.png"), ""
+        try:
+            plot_results([self.csv_path], out)
+        except OSError:
+            # usually an image viewer still holds the previous report.png open (Windows file lock)
+            out = os.path.join(self.session_dir, f"report_{dt.datetime.now():%H%M%S}.png")
+            try:
+                plot_results([self.csv_path], out)
+            except Exception as e:  # noqa: BLE001 - tell the user instead of failing silently
+                QtWidgets.QMessageBox.warning(self, "리포트 저장 실패", f"리포트를 저장하지 못했습니다.\n{e}")
+                return
+            note = " (report.png가 다른 프로그램에서 열려 있어 새 이름으로 저장)"
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(out))
-        self.statusBar().showMessage(f"리포트 저장: {out}", 6000)
+        self.statusBar().showMessage(f"리포트 저장: {out}{note}", 8000)
 
     def closeEvent(self, e):
         if self.worker is not None:
