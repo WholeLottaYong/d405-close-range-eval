@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # metrics are numpy-only, so CI skips the camera / GUI stack
+      - name: Lint
+        run: uvx ruff check .
+      - name: Unit tests (synthetic depth, no camera)
+        run: uv run --no-project --python ${{ matrix.python }} --with numpy --with pytest pytest -q

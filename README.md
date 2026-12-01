@@ -6,6 +6,7 @@
 
 카메라 장착 거리를 감이 아니라 **실측 수치**로 정하기 위한 근거리 depth / point-cloud 품질 평가 도구
 
+[![CI](https://github.com/WholeLottaYong/d405-close-range-eval/actions/workflows/ci.yml/badge.svg)](https://github.com/WholeLottaYong/d405-close-range-eval/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10–3.12-3776AB?logo=python&logoColor=white)
 ![RealSense](https://img.shields.io/badge/Intel%20RealSense-D405-0071C5?logo=intel&logoColor=white)
 ![Qt](https://img.shields.io/badge/PySide6-desktop%20app-41CD52?logo=qt&logoColor=white)
